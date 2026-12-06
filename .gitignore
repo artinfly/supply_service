@@ -1,8 +1,10 @@
 # Виртуальное окружение Python — у каждого своё, создаётся заново по requirements.txt
 .venv/
 
-# Настройки машины: пароли, ключи, адреса
+# Локальные настройки
 .env
+.env.*
+!.env.example
 
 # Файлы, которые Python и Django создают сами
 __pycache__/
@@ -16,7 +18,8 @@ media/
 *.xlsx
 *.zip
 # Шаблоны отчётов нужны в git (исключение — после правила *.xlsx)
-!core/static/files/*.xlsx
+!core/static/files/templateIGK.xlsx
+!core/static/files/templateSum.xlsx
 
 # Настройки редакторов и системы
 .vscode/
