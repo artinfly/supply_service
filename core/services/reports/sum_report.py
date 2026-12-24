@@ -217,16 +217,55 @@ def _classify_row(row_vals: list) -> str:
     return "data"
 
 
-def _is_valid_sheet_name(name: str) -> bool:
-    """Проверяет, что имя листа — 4-значный номер ИГК."""
+def _is_standard_sheet_name(name: str) -> bool:
+    """Старый формат: четырёхзначный номер ИГК."""
     return name.strip().isdigit() and len(name.strip()) == 4
+
+
+def _is_valid_sheet_name(name: str) -> bool:
+    """Принимает обычный ИГК и составной номер ГК Росгвардии (ГК-сб-год)."""
+    return _is_standard_sheet_name(name) or bool(
+        re.fullmatch(r"[0-9]{4}\s*[-–—]\s*[0-9]+\s*[-–—]\s*[0-9]{4}", name.strip())
+    )
+
+
+def _validate_extended_header(ws):
+    """У составного листа проверяем основные колонки, чтобы не принять свод за реестр."""
+    expected = {
+        COL_IGK: "игк",
+        COL_COUNTERAGENT: "контрагент",
+        COL_DEP: "цфо",
+        COL_CONTRACT: "договор",
+        COL_CONDITION: "состояние",
+        COL_CONTRACT_SUM: "сумма договора",
+    }
+    for col, header in expected.items():
+        if _to_str(ws.cell(2, col).value).lower() != header:
+            raise ValueError(
+                f"Лист «{ws.title}»: в столбце {get_column_letter(col)} "
+                f"ожидается заголовок «{header}» во второй строке. "
+                "Проверьте формат исходного файла."
+            )
+
+
+def _find_cycle_column(ws):
+    """Ищет «Длинноцикловые» по шапке; G имеет приоритет для старого формата."""
+    columns = [COL_STAGE] + [
+        col for col in range(1, MAX_INPUT_COLUMNS + 1) if col != COL_STAGE
+    ]
+    for col in columns:
+        header = _to_str(ws.cell(2, col).value).lower()
+        if re.search(r"длин{1,2}оцикловые", header):
+            return col
+    return None
 
 
 def parse_sum_report_file(file_stream) -> list[SumReportRow]:
     """Парсит входной Excel-файл и возвращает список строк данных.
 
-    Обрабатывает только листы с 4-значными именами (ИГК).
-    Определяет формат «длинноцикловые» по заголовку колонки 7.
+    Обрабатывает листы с 4-значным ИГК и составным номером ГК Росгвардии.
+    Служебные листы (например, «Свод») пропускаются.
+    Колонку «Длинноцикловые» определяет по заголовку второй строки.
     """
     wb = load_workbook(file_stream, data_only=True)
     all_rows: list[SumReportRow] = []
@@ -236,9 +275,12 @@ def parse_sum_report_file(file_stream) -> list[SumReportRow]:
         if not _is_valid_sheet_name(sheet_name):
             continue
 
+        if not _is_standard_sheet_name(sheet_name):
+            _validate_extended_header(ws)
+
         igk_title = _to_str(ws["B1"].value)
-        header_7 = str(ws.cell(2, COL_STAGE).value or "").lower()
-        is_cycle_format = "длинноцикловые" in header_7
+        cycle_col = _find_cycle_column(ws)
+        is_cycle_format = cycle_col is not None
 
         for r in range(3, ws.max_row + 1):
             row_vals = [ws.cell(r, c).value for c in range(1, MAX_INPUT_COLUMNS + 1)]
@@ -259,8 +301,9 @@ def parse_sum_report_file(file_stream) -> list[SumReportRow]:
             stage = _to_str(row_vals[COL_STAGE - 1])
 
             is_cycle = False
-            if is_cycle_format:
-                is_cycle = stage.lower() in ("да", "yes", "true", "1")
+            if cycle_col is not None:
+                cycle_value = _to_str(row_vals[cycle_col - 1]).lower()
+                is_cycle = cycle_value in ("да", "yes", "true", "1")
 
             all_rows.append(
                 SumReportRow(
@@ -1002,13 +1045,13 @@ def generate_single_report(rows, igk_title, is_cycle=False, igk=""):
 
 def _select_cycle_rows(all_rows):
     """Строки для длинноцикловой справки: только договоры с «Да» в колонке
-    «Длинноцикловые» (столбец G, на листе должна быть такая шапка).
+    «Длинноцикловые» (по заголовку во второй строке листа).
 
     Обычная справка строится по всем строкам — в неё входят и длинноцикловые.
     """
     if not any(r.has_cycle_column for r in all_rows):
         raise ValueError(
-            "В файле нет колонки «Длинноцикловые» (столбец G во 2-й строке листа) — "
+            "В файле нет колонки «Длинноцикловые» (во 2-й строке листа) — "
             "длинноцикловую справку сформировать нельзя. Выберите тип «Обычная»."
         )
     rows = [r for r in all_rows if r.is_cycle]

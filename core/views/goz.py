@@ -185,17 +185,24 @@ def _build_report(archive_path, gk_data):
     index = directory_index()
     contracts = []
     extras = {}  # контрагент и заказ из справочника — колонки после «ГК»
+    products = {}
 
     for zip_igk, plan, fact in goz_analysis.read_archive(archive_path):
         rec = find_gk(zip_igk, index)
         # Та же подпись ГК, что на шаге 1: по ней из формы берутся НДС и изделие
         label = _label(zip_igk, rec)
         contracts.append((label, plan, fact))
+        product = (gk_data.get(label, {}).get("product") or "").strip()
         if rec:
             extras[label] = {"agent": rec.enterprise or "", "order": rec.order or ""}
+            product = (
+                product
+                or (rec.product or "").strip()
+                or (rec.contract_date or "").strip()
+            )
+        products[label] = product
 
     vat_rates = {k: v.get("vat") for k, v in gk_data.items()}
-    products = {k: (v.get("product") or "").strip() for k, v in gk_data.items()}
     return goz_analysis.build_report(contracts, vat_rates, products, extras)
 
 
